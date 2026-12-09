@@ -1,0 +1,11 @@
+{
+  "name": "Routines TDAH",
+  "short_name": "Routines",
+  "description": "Minuteur visuel, routines pas à pas et habitudes, pensés pour le TDAH.",
+  "lang": "fr",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#a5dec4",
+  "theme_color": "#178273",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
