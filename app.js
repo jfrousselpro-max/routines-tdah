@@ -657,15 +657,21 @@ const ACTIONS = {
   'run-close': () => { state.run = null; },
   'run-adjust': () => { const r = currentRoutine(); state.run = null; render(); openSheet(routineEditor(r)); },
 
-  'reset-all': () => {
-    if (!confirm('Effacer toutes tes données (routines, habitudes, priorités) ? Cette action est définitive.')) return;
-    localStorage.removeItem(KEY);
+  'reset-all': b => {
+    if (!b.dataset.armed) {
+      b.dataset.armed = '1';
+      b.textContent = 'Toucher encore pour tout effacer';
+      setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = 'Tout effacer'; } }, 4000);
+      return;
+    }
+    try { localStorage.removeItem(KEY); } catch (e) { /* stockage indisponible */ }
     state = defaultState();
     closeSheet();
+    render();
   },
 };
 
-const NO_RENDER = new Set(['add-step-row', 'del-step-row', 'close-sheet', 'settings', 'new-routine', 'edit-routine', 'new-habit', 'edit-habit']);
+const NO_RENDER = new Set(['reset-all', 'add-step-row', 'del-step-row', 'close-sheet', 'settings', 'new-routine', 'edit-routine', 'new-habit', 'edit-habit']);
 
 document.addEventListener('click', e => {
   if (e.target.id === 'sheet') { closeSheet(); return; }
