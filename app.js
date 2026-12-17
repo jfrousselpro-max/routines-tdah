@@ -300,11 +300,15 @@ function viewTimer() {
   <section class="card timer-card${t.done ? ' is-done' : ''}">
     <label class="field-label" for="timer-label">Sur quoi je me concentre ?</label>
     <input id="timer-label" class="input" data-bind="timer-label" value="${esc(t.label)}" placeholder="Ex. : répondre aux mails" autocomplete="off">
-    <div class="pie-wrap">
-      <div class="pie" data-timer-pie style="--p:${p}" role="img" aria-label="Disque du temps restant"><div class="pie-ticks"></div></div>
+    <div class="dial" data-timer-pie style="--p:${p}">
+      <div class="dial-ring" aria-hidden="true"></div>
+      <div class="dial-fill" aria-hidden="true"></div>
+      <div class="dial-knob" aria-hidden="true"><span></span></div>
+      <div class="dial-center">
+        <p class="timer-time" data-timer-text>${mmss(rem)}</p>
+        <p class="timer-end" data-timer-end>${endTxt}</p>
+      </div>
     </div>
-    <p class="timer-time" data-timer-text>${mmss(rem)}</p>
-    <p class="timer-end" data-timer-end>${endTxt}</p>
     ${controls}
   </section>
   <section class="card">
