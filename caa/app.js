@@ -105,16 +105,22 @@ async function del(store, id) {
 const byName = (a, b) => (a.label || a.name || '').localeCompare(b.label || b.name || '', 'fr');
 
 /* ---------- Données de départ ---------- */
-/* Mot cherché dans ARASAAC pour chaque pictogramme de départ (quand il diffère du mot affiché). */
-const ARASAAC_TERMS = {
-  'moi': 'je', 'ami': 'ami', 'aider': 'aider', 'faire pipi': 'toilettes', 'mal': 'douleur', 'encore': 'encore',
-  'doudou': 'peluche', 'tablette': 'tablette', 'stop': 'stop', 'quoi ?': 'quoi', 'où ?': 'où', 'quand ?': 'quand', 'qui ?': 'qui',
-  'prendre la brosse': 'brosse à dents', 'mettre le dentifrice': 'dentifrice', 'brosser les dents': 'se brosser les dents',
-  'cracher et rincer': 'se rincer la bouche', "s'essuyer": 'serviette', "ouvrir l'eau": 'robinet', 'mettre du savon': 'savon',
-  'frotter les mains': 'se laver les mains', 'rincer les mains': 'se rincer les mains', "s'essuyer les mains": "s'essuyer les mains",
+/* Pictogrammes ARASAAC choisis et vérifiés à la main pour les mots de départ (numéro ARASAAC). */
+const ARASAAC_IDS = {
+  'moi': 6632, 'toi': 6625, 'maman': 2458, 'papa': 31146, 'ami': 25790, 'vouloir': 5441, 'manger': 6456, 'boire': 6061,
+  'dormir': 6479, 'jouer': 23392, 'aller': 8142, 'regarder': 6564, 'écouter': 6572, 'aider': 32648, 'faire pipi': 5921,
+  'content': 35547, 'triste': 35545, 'en colère': 35539, 'peur': 10261, 'fatigué': 35537, 'mal': 2367, 'chaud': 2300,
+  'froid': 4652, 'encore': 37163, 'fini': 5358, 'eau': 32464, 'pain': 2494, 'pomme': 2462, 'gâteau': 2502,
+  'ballon': 3241, 'livre': 25191, 'tablette': 28099, 'doudou': 4945, 'maison': 6964, 'école': 32446, 'parc': 2859,
+  'voiture': 2339, 'bonjour': 6009, 'merci': 8129, 'oui': 5584, 'non': 5526, 'stop': 8289, 'câlin': 4550,
+  'quoi ?': 38229, 'où ?': 7764, 'quand ?': 32874, 'qui ?': 9853, 'prendre la brosse': 2694,
+  'mettre le dentifrice': 2858, 'brosser les dents': 2326, 'cracher et rincer': 8560, "s'essuyer": 17271,
+  "ouvrir l'eau": 2414, 'mettre du savon': 8094, 'frotter les mains': 8977, 'rincer les mains': 34824,
+  "s'essuyer les mains": 2566, 'culotte': 2289, 'chaussettes': 2298, 'pantalon': 2565, 't-shirt': 2309,
+  'chaussures': 36679
 };
 function seedData() {
-  const P = (cat, list) => list.map(([label, emoji, say]) => ({ id: uid(), label, emoji, say: say || '', cat, seed: true, aq: ARASAAC_TERMS[label] || label }));
+  const P = (cat, list) => list.map(([label, emoji, say]) => ({ id: uid(), label, emoji, say: say || '', cat, seed: true }));
   const pictos = [
     ...P('personnes', [['moi', '🙋', 'je'], ['toi', '👉', 'tu'], ['maman', '👩'], ['papa', '👨'], ['ami', '🧒', 'mon copain']]),
     ...P('actions', [['vouloir', '🤲', 'je veux'], ['manger', '🍽️'], ['boire', '🥤'], ['dormir', '😴'], ['jouer', '🧸'],
@@ -252,11 +258,13 @@ async function arasaacConvert(all = false) {
     while (queue.length && !offline) {
       const p = queue.shift();
       try {
-        const res = await arasaacSearch(p.aq || p.label);
-        const best = arasaacBest(res, p.aq || p.label);
-        if (best) {
-          const img = await arasaacFetch(best.id);
-          Object.assign(p, img, { arasaacId: best.id, auto: true });
+        // mot de départ : image vérifiée ; sinon : recherche du mot dans ARASAAC
+        let id = ARASAAC_IDS[p.label];
+        if (!id) { const best = arasaacBest(await arasaacSearch(p.aq || p.label), p.aq || p.label); id = best && best.id; }
+        if (id) {
+          const img = await arasaacFetch(id);
+          if (!img.image) throw new Error('image non téléchargée'); // pas d'Internet : on réessaiera au prochain lancement
+          Object.assign(p, img, { arasaacId: id, auto: true });
           ui.conv.found++;
         }
         p.arasaacTried = true;
