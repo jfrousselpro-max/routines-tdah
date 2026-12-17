@@ -25,3 +25,8 @@ Puis ouvrir http://localhost:8000 (sur téléphone : l’adresse IP de l’ordin
 | Habitudes | Objectif par semaine (pas de série), version mini pour les jours difficiles, total cumulé | Tout ou rien, sensibilité à l’échec |
 
 Données stockées uniquement sur l’appareil (`localStorage`).
+
+## Récompenses et personnalisation
+
+- **Ciel d’étoiles** : chaque minuteur mené jusqu’au bout, chaque routine terminée et chaque priorité cochée allume une étoile, avec une courte célébration (message tiré au hasard, éclat lumineux). Les étoiles d’une même journée forment une constellation. Le ciel ne s’efface jamais : pas de série à casser.
+- **Couleurs** : Lavande (suit le mode sombre du téléphone), Océan, Aube, Forêt, Nuit, dans Réglages.

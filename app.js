@@ -41,7 +41,7 @@ const ic = (name, cls = '') => `<svg viewBox="0 0 24 24" class="${cls}" aria-hid
 function defaultState() {
   const steps = list => list.map(([text, min]) => ({ id: uid(), text, min }));
   return {
-    settings: { wake: 7, sleep: 23, sound: true, reduceMotion: false },
+    settings: { wake: 7, sleep: 23, sound: true, reduceMotion: false, palette: 'lavande' },
     energy: { date: null, level: null },
     priorities: { date: dayKey(), items: [] },
     later: [],
@@ -64,6 +64,7 @@ function defaultState() {
     ],
     routineLog: [],
     events: sampleEvents(),
+    stars: [],
     timer: { duration: 15 * 60000, remaining: 15 * 60000, endAt: null, label: '', done: false },
     run: null,
     tab: 'home',
@@ -253,6 +254,8 @@ function viewHome() {
     </form>
     ${full ? '<p class="hint">3 priorités, c’est le maximum : le reste attend dans « Plus tard ».</p>' : ''}
   </section>
+
+  ${skyCard()}
 
   ${state.habits.length ? `<section class="card">
     <div class="card-head"><h2>Habitudes du jour</h2><button class="link" data-action="goto" data-tab="habits">Voir la semaine</button></div>
@@ -579,6 +582,135 @@ function checkAlerts() {
   }
 }
 
+/* ---------- Ciel d'étoiles : micro-récompenses ---------- */
+const hash = s => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+const rnd = (seed, n) => (hash(`${seed}:${n}`) % 10000) / 10000; // aléatoire mais stable : le ciel ne bouge pas
+const STAR_KINDS = {
+  timer: { color: '#ffffff', label: 'Concentration' },
+  routine: { color: '#f8c1d1', label: 'Routine terminée' },
+  priority: { color: '#bcd3ff', label: 'Priorité faite' },
+};
+const STAR_PATHS = {
+  timer: 'M12 2.5l2.8 6.1 6.7.7-5 4.5 1.4 6.6L12 17l-5.9 3.4 1.4-6.6-5-4.5 6.7-.7z',
+  routine: 'M12 1.5c.8 5.6 4.9 9.7 10.5 10.5-5.6.8-9.7 4.9-10.5 10.5C11.2 16.9 7.1 12.8 1.5 12 7.1 11.2 11.2 7.1 12 1.5z',
+  priority: 'M12 5l1.9 5.1L19 12l-5.1 1.9L12 19l-1.9-5.1L5 12l5.1-1.9z',
+};
+const CHEERS = [
+  'Une étoile de plus dans ton ciel ✨', 'Bien joué, tu l’as fait jusqu’au bout.', 'Ton ciel s’illumine.',
+  'Chaque étoile compte, même les petites.', 'Tu avances, une étoile à la fois.', 'Joli ! Savoure ce moment.',
+  'Encore une de gagnée 🌟', 'Bravo pour cet effort.', 'Ta constellation du jour grandit.', 'Petit pas, grande lumière.',
+];
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const starSvg = (kind, cls = 'star-ic') => `<svg viewBox="0 0 24 24" class="${cls}" aria-hidden="true" style="color:${STAR_KINDS[kind].color}"><path d="${STAR_PATHS[kind]}" fill="currentColor" stroke="none"/></svg>`;
+const starText = s => cap(`${longDate(s.date)} · ${STAR_KINDS[s.kind].label}${s.min ? ` (${s.min} min)` : ''}${s.label ? ` : ${s.label}` : ''}`);
+
+function addStar(kind, label, extra = {}) {
+  if (!Array.isArray(state.stars)) state.stars = [];
+  const star = { id: uid(), kind, label: String(label || '').slice(0, 80), date: dayKey(), ts: Date.now(), ...extra };
+  state.stars.push(star);
+  save();
+  showReward(star);
+}
+function removeStarByRef(ref) { state.stars = (state.stars || []).filter(s => s.ref !== ref); }
+
+let rewardTimer;
+function showReward(star) {
+  const el = $('#reward'), color = STAR_KINDS[star.kind].color;
+  const today = state.stars.filter(s => s.date === dayKey()).length;
+  const burst = Array.from({ length: 10 }, (_, i) => {
+    const a = (i / 10) * Math.PI * 2 + Math.random() * 0.5, d = 55 + Math.random() * 45;
+    return `<i style="--dx:${Math.round(Math.cos(a) * d)}px;--dy:${Math.round(Math.sin(a) * d)}px"></i>`;
+  }).join('');
+  el.innerHTML = `<button class="reward-card" data-action="open-sky" style="--c:${color}">
+      <span class="reward-burst" aria-hidden="true">${burst}</span>
+      ${starSvg(star.kind, 'reward-star')}
+      <span class="reward-msg">${esc(CHEERS[Math.floor(Math.random() * CHEERS.length)])}</span>
+      <span class="reward-sub">${today} étoile${today > 1 ? 's' : ''} aujourd’hui · ${state.stars.length} au total</span>
+    </button>`;
+  el.hidden = false;
+  el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+  clearTimeout(rewardTimer);
+  rewardTimer = setTimeout(hideReward, 2800);
+}
+function hideReward() { const el = $('#reward'); el.classList.remove('show'); el.hidden = true; }
+
+/* Dessine le ciel : les étoiles d'une même journée forment une constellation. */
+function skySvg(stars, h, pre, interactive = true, scale = 1) {
+  const byDay = {};
+  stars.forEach(s => (byDay[s.date] = byDay[s.date] || []).push(s));
+  const pts = [], lines = [];
+  Object.entries(byDay).forEach(([d, list]) => {
+    let prev = null;
+    list.forEach((s, i) => {
+      const a = rnd(s.id, 3) * Math.PI * 2, r = 4 + rnd(s.id, 4) * 8;
+      const x = prev ? prev.x + Math.cos(a) * r : 12 + rnd(d, 1) * 76;
+      const y = prev ? prev.y + Math.sin(a) * r * 0.8 : 8 + rnd(d, 2) * (h - 16);
+      const p = { s, x: Math.max(5, Math.min(95, x)), y: Math.max(5, Math.min(h - 5, y)) };
+      if (prev) lines.push(`<line x1="${prev.x.toFixed(1)}" y1="${prev.y.toFixed(1)}" x2="${p.x.toFixed(1)}" y2="${p.y.toFixed(1)}"/>`);
+      pts.push(p); prev = p;
+    });
+  });
+  const size = s => (s.kind === 'timer' ? Math.min(5.2, 2.4 + (s.min || 5) / 15) : s.kind === 'routine' ? 4.4 : 3.2);
+  const dust = Array.from({ length: Math.round(h * 0.6) }, (_, i) =>
+    `<circle cx="${(rnd(pre + 'x', i) * 100).toFixed(1)}" cy="${(rnd(pre + 'y', i) * h).toFixed(1)}" r="${(0.12 + rnd(pre + 'r', i) * 0.22).toFixed(2)}" opacity="${(0.15 + rnd(pre + 'o', i) * 0.45).toFixed(2)}"/>`).join('');
+  const marks = pts.map(({ s, x, y }) => {
+    const use = `<use href="#${pre}-${s.kind}" transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${(size(s) * scale / 12).toFixed(3)})" fill="${STAR_KINDS[s.kind].color}"/>`;
+    return interactive
+      ? `<g class="st" data-action="star-info" data-id="${s.id}" tabindex="0" role="button" aria-label="${esc(starText(s))}"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5.5" fill="transparent"/>${use}</g>`
+      : use;
+  }).join('');
+  return `<svg viewBox="0 0 100 ${h}" ${interactive ? '' : 'aria-hidden="true"'}>
+    <defs>
+      <filter id="${pre}-glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="0.9" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      ${Object.entries(STAR_PATHS).map(([k, d]) => `<path id="${pre}-${k}" d="${d}" transform="translate(-12 -12)"/>`).join('')}
+    </defs>
+    <g fill="#fff">${dust}</g>
+    <g stroke="rgba(255,255,255,.35)" stroke-width="0.25">${lines.join('')}</g>
+    <g filter="url(#${pre}-glow)">${marks}</g>
+  </svg>`;
+}
+
+function skyCard() {
+  const st = state.stars || [], recent = st.filter(s => s.date >= shiftKey(dayKey(), -13));
+  const today = st.filter(s => s.date === dayKey()).length;
+  return `<section class="card">
+    <div class="card-head"><h2>Mon ciel</h2><button class="link" data-action="open-sky">Voir tout</button></div>
+    <button class="sky small" data-action="open-sky" aria-label="Ouvrir mon ciel : ${st.length} étoiles">
+      ${recent.length ? skySvg(recent, 42, 'h', false, 0.6) : '<span class="sky-empty">Termine un minuteur, une routine ou une priorité pour allumer ta première étoile.</span>'}
+    </button>
+    <p class="meta">${today ? `${today} étoile${today > 1 ? 's' : ''} aujourd’hui · ` : ''}${st.length} au total</p>
+  </section>`;
+}
+
+function skySheet() {
+  const st = state.stars || [], week = weekDays().map(d => dayKey(d));
+  const stat = (n, l) => `<div><strong>${n}</strong><span>${l}</span></div>`;
+  return `<h2 tabindex="-1">Mon ciel</h2>
+    <div class="sky">${st.length ? skySvg(st, 150, 'f') : '<span class="sky-empty">Ton ciel attend sa première étoile. Termine un minuteur, une routine ou une priorité pour l’allumer.</span>'}</div>
+    <p class="sky-info" id="sky-info" aria-live="polite">${st.length ? 'Touche une étoile pour revoir ce que tu as accompli.' : ''}</p>
+    <div class="sky-stats">
+      ${stat(st.filter(s => s.date === dayKey()).length, 'aujourd’hui')}
+      ${stat(st.filter(s => week.includes(s.date)).length, 'cette semaine')}
+      ${stat(st.length, 'au total')}
+    </div>
+    <ul class="sky-legend">
+      <li>${starSvg('timer')} Concentration : plus elle est longue, plus l’étoile est grande</li>
+      <li>${starSvg('routine')} Routine terminée</li>
+      <li>${starSvg('priority')} Priorité faite</li>
+    </ul>
+    <p class="hint">Les étoiles d’une même journée forment une constellation. Ton ciel ne s’efface jamais, même après une pause.</p>
+    <div class="sheet-actions"><button type="button" class="btn primary" data-action="close-sheet">Fermer</button></div>`;
+}
+
+/* ---------- Couleurs du thème ---------- */
+const PALETTES = [['lavande', 'Lavande'], ['ocean', 'Océan'], ['aube', 'Aube'], ['foret', 'Forêt'], ['nuit', 'Nuit']];
+function applyPalette() {
+  const root = document.documentElement;
+  root.dataset.palette = state.settings.palette || 'lavande';
+  const base = getComputedStyle(root).getPropertyValue('--base').trim();
+  if (base) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', base);
+}
+
 const VIEWS = { home: viewHome, planning: viewPlanning, timer: viewTimer, routines: viewRoutines, habits: viewHabits };
 
 /* ---------- Déroulé d'une routine (plein écran) ---------- */
@@ -641,6 +773,7 @@ function runAdvance() {
     state.routineLog.push({ routineId: r.id, date: dayKey(), estimated: sumMin(r), actual: Math.round((run.end - run.start) / 60000) });
     state.routineLog = state.routineLog.slice(-200);
     chime();
+    addStar('routine', r.name);
   }
 }
 
@@ -712,6 +845,9 @@ function settingsSheet() {
     .map(h => `<option value="${h}" ${h === cur ? 'selected' : ''}>${pad(h % 24)}:00</option>`).join('');
   return `<form data-form="settings">
     <h2 tabindex="-1">Réglages</h2>
+    <fieldset class="field"><legend class="field-label">Couleurs</legend>
+      <div class="palettes">${PALETTES.map(([k, n]) => `<label class="pal"><input type="radio" name="palette" value="${k}" ${(s.palette || 'lavande') === k ? 'checked' : ''}><span class="pal-dot" data-p="${k}"></span><span class="pal-name">${n}</span></label>`).join('')}</div>
+    </fieldset>
     <div class="field-row">
       <label class="grow"><span class="field-label">Je me lève vers</span><select name="wake" class="input">${opts(4, 12, s.wake)}</select></label>
       <label class="grow"><span class="field-label">Je me couche vers</span><select name="sleep" class="input">${opts(19, 26, s.sleep)}</select></label>
@@ -729,6 +865,7 @@ function settingsSheet() {
 /* ---------- Rendu ---------- */
 function render() {
   document.documentElement.classList.toggle('reduce-motion', !!state.settings.reduceMotion);
+  applyPalette();
   const active = document.activeElement, fid = active && active.id;
   $('#view').innerHTML = VIEWS[state.tab]();
   $$('.tab').forEach(b => b.setAttribute('aria-current', b.dataset.tab === state.tab ? 'page' : 'false'));
@@ -798,7 +935,8 @@ const ACTIONS = {
     const i = state.priorities.items.find(x => x.id === id);
     if (!i) return;
     i.done = !i.done;
-    if (i.done) { popKey = 'p' + id; chime([783.99]); }
+    if (i.done) { popKey = 'p' + id; chime([783.99]); addStar('priority', i.text, { ref: id }); }
+    else removeStarByRef(id);
   },
   'del-priority': (b, id) => removeWithUndo(state.priorities.items, id, 'Priorité retirée'),
   'focus-priority': (b, id) => {
@@ -877,6 +1015,12 @@ const ACTIONS = {
     state.tab = 'timer';
     toast('Le minuteur te rappellera de te préparer à temps.');
   },
+  'open-sky': () => { hideReward(); openSheet(skySheet()); },
+  'star-info': (b, id) => {
+    const st = (state.stars || []).find(x => x.id === id), info = $('#sky-info');
+    if (st && info) info.textContent = starText(st);
+    $$('.sky .st').forEach(g => g.classList.toggle('sel', g === b));
+  },
   'reset-all': b => {
     if (!b.dataset.armed) {
       b.dataset.armed = '1';
@@ -891,7 +1035,7 @@ const ACTIONS = {
   },
 };
 
-const NO_RENDER = new Set(['new-event', 'edit-event', 'lane-add', 'set-num', 'reset-all', 'add-step-row', 'del-step-row', 'close-sheet', 'settings', 'new-routine', 'edit-routine', 'new-habit', 'edit-habit']);
+const NO_RENDER = new Set(['open-sky', 'star-info', 'new-event', 'edit-event', 'lane-add', 'set-num', 'reset-all', 'add-step-row', 'del-step-row', 'close-sheet', 'settings', 'new-routine', 'edit-routine', 'new-habit', 'edit-habit']);
 
 document.addEventListener('click', e => {
   if (e.target.id === 'sheet') { closeSheet(); return; }
@@ -950,7 +1094,7 @@ const FORMS = {
     closeSheet();
   },
   settings: f => {
-    state.settings = { ...state.settings, wake: +f.wake.value, sleep: +f.sleep.value, sound: f.sound.checked, reduceMotion: f.reduceMotion.checked };
+    state.settings = { ...state.settings, palette: f.palette.value || 'lavande', wake: +f.wake.value, sleep: +f.sleep.value, sound: f.sound.checked, reduceMotion: f.reduceMotion.checked };
     closeSheet();
   },
 };
@@ -967,7 +1111,14 @@ document.addEventListener('input', e => {
   if (e.target.dataset.bind === 'timer-label') { T().label = e.target.value; save(); }
 });
 document.addEventListener('toggle', e => { if (e.target.classList?.contains('later')) laterOpen = e.target.open; }, true);
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet();
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('g[data-action]')) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
+});
+// Aperçu immédiat de la couleur choisie
+document.addEventListener('change', e => {
+  if (e.target.name === 'palette') { state.settings.palette = e.target.value; save(); applyPalette(); }
+});
 
 /* ---------- Horloge ---------- */
 let lastMinute = new Date().getMinutes();
@@ -976,6 +1127,7 @@ setInterval(() => {
   if (timerRunning() && timerRemaining() <= 0) {
     t.endAt = null; t.remaining = 0; t.done = true; save();
     chime();
+    if (t.label !== 'Pause') addStar('timer', t.label || 'Concentration', { min: Math.round(t.duration / 60000) });
     if (state.tab !== 'timer') toast(`⏰ Minuteur terminé${t.label ? ' : ' + t.label : ''}`);
     render();
     return;
