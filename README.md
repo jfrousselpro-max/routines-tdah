@@ -2,6 +2,8 @@
 
 Application web mobile pensée pour les adultes TDAH : **Accueil**, **Planning du jour**, **Minuteur visuel**, **Routines pas à pas**, **Habitudes**.
 
+Le dossier [`caa/`](caa/) contient une seconde application, **Mes pictos** : tableaux de communication avec pictogrammes (CAA), séquences et boutons sonores programmables. Voir [`caa/README.md`](caa/README.md).
+
 Les principes de design sont détaillés dans [`docs/01-tdah-fondations-design.md`](docs/01-tdah-fondations-design.md).
 
 ## Lancer en local

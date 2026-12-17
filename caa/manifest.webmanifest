@@ -1,0 +1,12 @@
+{
+  "name": "Mes pictos : tableaux de communication",
+  "short_name": "Mes pictos",
+  "description": "Tableaux de pictogrammes, séquences et boutons sonores pour la communication alternative (CAA).",
+  "lang": "fr",
+  "start_url": ".",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f4f7fb",
+  "theme_color": "#2f6f9f",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
