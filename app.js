@@ -32,6 +32,8 @@ const ICONS = {
   reset: '<path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v4.5h4.5"/>',
   chev: '<path d="m6 9 6 6 6-6"/>',
   up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  left: '<path d="m15 5-7 7 7 7"/>',
+  right: '<path d="m9 5 7 7-7 7"/>',
 };
 const ic = (name, cls = '') => `<svg viewBox="0 0 24 24" class="${cls}" aria-hidden="true">${ICONS[name]}</svg>`;
 
@@ -61,6 +63,7 @@ function defaultState() {
       { id: uid(), emoji: '📖', name: 'Lire', mini: 'Une seule page', goal: 3, log: {} },
     ],
     routineLog: [],
+    events: sampleEvents(),
     timer: { duration: 15 * 60000, remaining: 15 * 60000, endAt: null, label: '', done: false },
     run: null,
     tab: 'home',
@@ -93,6 +96,16 @@ function rollover() {
   return true;
 }
 rollover();
+
+/* Rendez-vous : on garde 60 jours d'historique au plus */
+if (!Array.isArray(state.events)) state.events = [];
+{ const d = new Date(); d.setDate(d.getDate() - 60); const min = dayKey(d); state.events = state.events.filter(e => e.date >= min); }
+
+function sampleEvents() {
+  const k = dayKey();
+  return [['💼', 'Réunion d’équipe', '10:00', 60, 5], ['🦷', 'Dentiste', '15:00', 45, 25], ['🛒', 'Courses', '18:30', 40, 10]]
+    .map(([emoji, title, start, dur, prep]) => ({ id: uid(), date: k, emoji, title, start, dur, prep, sample: true }));
+}
 
 const isLow = () => state.energy.date === dayKey() && state.energy.level === 'low';
 
@@ -143,7 +156,7 @@ function unlockAudio() {
   } catch (e) { /* pas d'audio disponible */ }
 }
 function chime(notes = [523.25, 659.25, 783.99]) {
-  if (navigator.vibrate) navigator.vibrate(notes.length > 1 ? [180, 90, 180] : 120);
+  if (navigator.vibrate && navigator.userActivation?.hasBeenActive !== false) navigator.vibrate(notes.length > 1 ? [180, 90, 180] : 120);
   if (!state.settings.sound) return;
   unlockAudio();
   if (!actx) return;
@@ -217,6 +230,8 @@ function viewHome() {
     <div class="daybar" aria-hidden="true"><div class="daybar-fill" data-day-fill style="width:${dayFrac() * 100}%"></div></div>
     <div class="daybar-legend" aria-hidden="true"><span>${pad(s.wake)}:00</span><span>${pad(s.sleep % 24)}:00</span></div>
   </section>
+
+  ${nextCard()}
 
   <section class="card">
     <h2>Mon énergie aujourd’hui</h2>
@@ -385,7 +400,186 @@ function viewHabits() {
   <button class="btn dashed" data-action="new-habit">${ic('plus')} Nouvelle habitude</button>`;
 }
 
-const VIEWS = { home: viewHome, timer: viewTimer, routines: viewRoutines, habits: viewHabits };
+/* ---------- Planning ---------- */
+const PX = 1.6;     // pixels par minute dans la ligne du temps
+const MIN_H = 52;   // hauteur minimale d'un bloc (zone tactile)
+let planDate = dayKey();
+const toMin = t => { const [h, m] = String(t).split(':').map(Number); return h * 60 + (m || 0); };
+const fromMin = m => `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`;
+const keyToDate = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
+const shiftKey = (k, n) => { const d = keyToDate(k); d.setDate(d.getDate() + n); return dayKey(d); };
+const nowMin = () => { const n = new Date(); return n.getHours() * 60 + n.getMinutes(); };
+const eventsOn = k => state.events.filter(e => e.date === k).sort((a, b) => toMin(a.start) - toMin(b.start));
+const evEnd = e => toMin(e.start) + e.dur;
+const evDep = e => toMin(e.start) - (e.prep || 0);
+const longDate = k => keyToDate(k).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+
+function relDay(k) {
+  const t = dayKey();
+  if (k === t) return 'Aujourd’hui';
+  if (k === shiftKey(t, 1)) return 'Demain';
+  if (k === shiftKey(t, -1)) return 'Hier';
+  return '';
+}
+
+/* Répartit en colonnes les blocs qui se chevauchent (préparation comprise). */
+function layoutEvents(list) {
+  const items = list.map(ev => ({ ev, s: evDep(ev), e: Math.max(evEnd(ev), toMin(ev.start) + Math.ceil(MIN_H / PX)) }))
+    .sort((a, b) => a.s - b.s || b.e - a.e);
+  let cluster = [], end = -Infinity;
+  const flush = () => {
+    const cols = [];
+    cluster.forEach(it => { let c = cols.findIndex(x => x <= it.s); if (c < 0) { c = cols.length; cols.push(0); } cols[c] = it.e; it.col = c; });
+    cluster.forEach(it => { it.ncol = cols.length; });
+    cluster = [];
+  };
+  items.forEach(it => { if (cluster.length && it.s >= end) { flush(); end = -Infinity; } cluster.push(it); end = Math.max(end, it.e); });
+  flush();
+  return items;
+}
+
+/* Carte « prochain rendez-vous » : contre le mode attente */
+function nextCard(link = true) {
+  const n = nowMin(), evs = eventsOn(dayKey());
+  const cur = evs.find(e => toMin(e.start) <= n && n < evEnd(e));
+  const nxt = evs.find(e => toMin(e.start) > n);
+  if (!cur && !nxt) return '';
+  const more = link ? '<button class="link" data-action="goto" data-tab="planning">Voir le planning</button>' : '';
+  if (cur) {
+    const frac = (n - toMin(cur.start)) / cur.dur;
+    return `<section class="card next-card">
+      <div class="card-head"><p class="eyebrow">En ce moment</p>${more}</div>
+      <p class="next-title">${esc(cur.emoji)} ${esc(cur.title)}</p>
+      <p class="meta">Jusqu’à ${fromMin(evEnd(cur))} · encore ${fmtDur(evEnd(cur) - n)}</p>
+      <div class="daybar" aria-hidden="true"><div class="daybar-fill" style="width:${frac * 100}%"></div></div>
+      ${nxt ? `<p class="hint">Ensuite : ${esc(nxt.title)} à ${nxt.start}</p>` : ''}
+    </section>`;
+  }
+  const dep = evDep(nxt), free = dep - n, verb = nxt.prep ? 'partir' : 'commencer';
+  const tmin = Math.min(90, Math.floor((free - 5) / 5) * 5);
+  return `<section class="card next-card${free <= 0 ? ' go' : ''}">
+    <div class="card-head"><p class="eyebrow">Prochain rendez-vous</p>${more}</div>
+    <p class="next-title">${esc(nxt.emoji)} ${esc(nxt.title)}</p>
+    <p class="next-big">dans ${fmtDur(toMin(nxt.start) - n)}</p>
+    <p class="meta">À ${nxt.start}${nxt.prep ? ` · partir à ${fromMin(dep)}` : ''}</p>
+    ${free <= 0
+      ? `<p class="go-msg">C’est l’heure de ${nxt.prep ? 'partir' : 'te préparer'} 🚶</p>`
+      : `<p class="hint">Tu as ${fmtDur(free)} devant toi avant de ${verb}.${tmin >= 10 ? ' Assez pour avancer sur autre chose, avec 5 min de marge :' : ''}</p>
+         ${tmin >= 10 ? `<div class="row"><button class="btn ghost" data-action="timer-until" data-v="${tmin}" data-label="${esc('Avant : ' + nxt.title)}">${ic('play')} Minuteur de ${fmtDur(tmin)}</button></div>` : ''}`}
+  </section>`;
+}
+
+function viewPlanning() {
+  const k = planDate, today = dayKey(), isToday = k === today, isPast = k < today, s = state.settings;
+  const evs = eventsOn(k), items = layoutEvents(evs), n = nowMin();
+  const startH = Math.max(0, Math.min(s.wake, ...items.map(i => Math.floor(i.s / 60))));
+  let endH = Math.min(24, Math.max(s.sleep, ...items.map(i => Math.ceil(i.e / 60))));
+  if (endH <= startH) endH = Math.min(24, startH + 1);
+  const y = m => (m - startH * 60) * PX;
+
+  const hours = Array.from({ length: endH - startH + 1 }, (_, i) => startH + i)
+    .map(h => `<div class="hour" style="top:${y(h * 60)}px"><span>${pad(h % 24)}:00</span></div>`).join('');
+
+  // Temps libre entre les blocs, pour estimer ce qui tient dedans
+  const busy = items.map(i => [i.s, evEnd(i.ev)]);
+  const gaps = []; let cur = isToday ? Math.max(n, startH * 60) : startH * 60;
+  busy.forEach(([a, b]) => { if (a - cur >= 30) gaps.push([cur, a]); cur = Math.max(cur, b); });
+  if (endH * 60 - cur >= 30) gaps.push([cur, endH * 60]);
+  const gapHtml = isPast ? '' : gaps.map(([a, b]) => `<div class="gap" style="top:${y(a)}px;height:${(b - a) * PX}px"><span>Libre · ${fmtDur(b - a)}</span></div>`).join('');
+
+  const pos = it => `left:calc(${it.col} * 100% / ${it.ncol});width:calc(100% / ${it.ncol} - 6px)`;
+  const blocks = items.map(it => {
+    const e = it.ev, st = toMin(e.start), en = evEnd(e);
+    const past = isPast || (isToday && en <= n), now = isToday && st <= n && n < en;
+    const prep = e.prep ? `<div class="prep" style="top:${y(evDep(e))}px;height:${e.prep * PX}px;${pos(it)}" aria-hidden="true">${e.prep * PX >= 26 ? '<span>Préparation et trajet</span>' : ''}</div>` : '';
+    return `${prep}<button class="ev${past ? ' past' : ''}${now ? ' now' : ''}" data-action="edit-event" data-id="${e.id}" style="top:${y(st)}px;height:${Math.max(MIN_H, e.dur * PX)}px;${pos(it)}">
+      <span class="ev-title">${esc(e.emoji)} ${esc(e.title)}</span>
+      <span class="ev-meta">${e.start}–${fromMin(en)}${e.prep ? ` · partir à ${fromMin(evDep(e))}` : ''}</span></button>`;
+  }).join('');
+
+  const nowLine = isToday && n >= startH * 60 && n <= endH * 60
+    ? `<div class="nowline" data-nowline style="top:${y(n)}px"><span>${hm(new Date())}</span></div>` : '';
+  const rel = relDay(k);
+
+  return `
+  ${header(rel ? longDate(k) : 'Planning', rel || longDate(k), `<button class="icon-btn" data-action="new-event" aria-label="Ajouter un rendez-vous">${ic('plus')}</button>`)}
+  ${timerPill()}
+  <div class="daynav">
+    <button class="icon-btn" data-action="plan-prev" aria-label="Jour précédent">${ic('left')}</button>
+    ${isToday ? '<span class="daynav-mid">Une journée à la fois</span>' : '<button class="btn ghost" data-action="plan-today">Revenir à aujourd’hui</button>'}
+    <button class="icon-btn" data-action="plan-next" aria-label="Jour suivant">${ic('right')}</button>
+  </div>
+  ${isToday ? nextCard(false) : ''}
+  ${evs.some(e => e.sample) ? '<p class="lead">Exemples : touche un bloc pour le modifier ou le supprimer, ou un espace vide pour ajouter un rendez-vous.</p>' : ''}
+  <section class="card timeline-card">
+    ${evs.length ? '' : '<p class="empty">Rien de prévu. Touche un horaire pour ajouter un rendez-vous.</p>'}
+    <div class="timeline" style="height:${(endH - startH) * 60 * PX}px">
+      ${hours}
+      <div class="lane" data-action="lane-add" data-start="${startH}">${gapHtml}${blocks}</div>
+      ${nowLine}
+    </div>
+  </section>`;
+}
+
+function defaultStart() {
+  if (planDate !== dayKey()) return '09:00';
+  return fromMin(Math.min(23 * 60 + 45, Math.ceil((nowMin() + 1) / 15) * 15));
+}
+
+function eventEditor(e, preset = {}) {
+  const v = e || { emoji: '📌', title: '', date: planDate, start: preset.start || defaultStart(), dur: 30, prep: 0 };
+  const chips = (name, vals, cur) => `<div class="presets left" role="group">${vals.map(x =>
+    `<button type="button" class="chip${x === cur ? ' on' : ''}" data-action="set-num" data-name="${name}" data-v="${x}">${x ? fmtDur(x) : 'Aucune'}</button>`).join('')}</div>`;
+  return `<form data-form="event" data-id="${e ? e.id : ''}">
+    <h2 tabindex="-1">${e ? 'Modifier le rendez-vous' : 'Nouveau rendez-vous'}</h2>
+    <div class="field-row">
+      <input name="emoji" class="input emoji-input" value="${esc(v.emoji)}" aria-label="Icône (emoji)">
+      <input name="etitle" class="input" required value="${esc(v.title)}" placeholder="Ex. : dentiste" aria-label="Titre">
+    </div>
+    <div class="field-row">
+      <label class="grow"><span class="field-label">Jour</span><input type="date" name="date" class="input" required value="${v.date}"></label>
+      <label class="grow"><span class="field-label">Heure</span><input type="time" name="start" class="input" required value="${v.start}"></label>
+    </div>
+    <div class="field">
+      <label class="field-label" for="ev-dur">Durée (minutes)</label>
+      <input id="ev-dur" type="number" name="dur" class="input" min="5" max="720" inputmode="numeric" required value="${v.dur}">
+      ${chips('dur', [15, 30, 45, 60, 90, 120], v.dur)}
+    </div>
+    <div class="field">
+      <label class="field-label" for="ev-prep">Préparation et trajet (minutes)</label>
+      <input id="ev-prep" type="number" name="prep" class="input" min="0" max="240" inputmode="numeric" value="${v.prep}">
+      ${chips('prep', [0, 10, 15, 30, 45], v.prep)}
+    </div>
+    <p class="hint">Compte large : s’habiller, trouver ses clés, le trajet… Quand l’appli est ouverte, elle te prévient 10, 5 et 1 minute avant le départ.</p>
+    <div class="sheet-actions">
+      ${e ? `<button type="button" class="btn ghost danger" data-action="del-event" data-id="${e.id}">Supprimer</button>` : ''}
+      <button type="button" class="btn ghost" data-action="close-sheet">Annuler</button>
+      <button class="btn primary">Enregistrer</button>
+    </div>
+  </form>`;
+}
+
+/* Alertes de transition : 10, 5 et 1 minute avant le départ, puis au départ */
+const firedAlerts = new Set();
+function checkAlerts() {
+  const today = dayKey(), now = Date.now(), base = keyToDate(today).getTime();
+  for (const e of eventsOn(today)) {
+    const dep = base + evDep(e) * 60000;
+    for (const off of [10, 5, 1, 0]) {
+      const t = dep - off * 60000, key = `${e.id}|${e.start}|${e.prep}|${off}`;
+      if (now >= t && now - t < 60000 && !firedAlerts.has(key)) {
+        firedAlerts.add(key);
+        const what = e.prep ? `partir pour ${e.title}` : e.title;
+        toast(off ? `⏰ Dans ${off} min : ${what}` : (e.prep ? `🚶 C’est l’heure de partir : ${e.title}` : `⏰ C’est l’heure : ${e.title}`));
+        chime(off ? [659.25, 783.99] : undefined);
+        if (!off) render();
+        return;
+      }
+    }
+  }
+}
+
+const VIEWS = { home: viewHome, planning: viewPlanning, timer: viewTimer, routines: viewRoutines, habits: viewHabits };
 
 /* ---------- Déroulé d'une routine (plein écran) ---------- */
 function currentRoutine() { return state.run && state.routines.find(r => r.id === state.run.routineId); }
@@ -576,7 +770,8 @@ function updateLive() {
 /* ---------- Actions ---------- */
 function goto(tab) {
   state.tab = tab; save(); render();
-  window.scrollTo(0, 0);
+  const nl = tab === 'planning' && $('[data-nowline]');
+  window.scrollTo(0, nl ? Math.max(0, nl.getBoundingClientRect().top + window.scrollY - window.innerHeight * 0.4) : 0);
   $('#view').focus({ preventScroll: true });
 }
 
@@ -661,6 +856,27 @@ const ACTIONS = {
   'run-close': () => { state.run = null; },
   'run-adjust': () => { const r = currentRoutine(); state.run = null; render(); openSheet(routineEditor(r)); },
 
+  'plan-prev': () => { planDate = shiftKey(planDate, -1); },
+  'plan-next': () => { planDate = shiftKey(planDate, 1); },
+  'plan-today': () => { planDate = dayKey(); },
+  'new-event': () => openSheet(eventEditor(null)),
+  'edit-event': (b, id) => openSheet(eventEditor(state.events.find(x => x.id === id))),
+  'del-event': (b, id) => { closeSheet(); removeWithUndo(state.events, id, 'Rendez-vous supprimé'); },
+  'lane-add': (b, id, e) => {
+    const r = b.getBoundingClientRect();
+    const m = Math.round(((e.clientY - r.top) / PX + (+b.dataset.start) * 60) / 15) * 15;
+    openSheet(eventEditor(null, { start: fromMin(Math.max(0, Math.min(23 * 60 + 45, m))) }));
+  },
+  'set-num': b => {
+    const f = b.closest('form');
+    f.elements[b.dataset.name].value = b.dataset.v;
+    $$(`[data-name="${b.dataset.name}"]`, f).forEach(c => c.classList.toggle('on', c === b));
+  },
+  'timer-until': b => {
+    T().label = b.dataset.label; timerSet(+b.dataset.v); timerStart();
+    state.tab = 'timer';
+    toast('Le minuteur te rappellera de te préparer à temps.');
+  },
   'reset-all': b => {
     if (!b.dataset.armed) {
       b.dataset.armed = '1';
@@ -675,7 +891,7 @@ const ACTIONS = {
   },
 };
 
-const NO_RENDER = new Set(['reset-all', 'add-step-row', 'del-step-row', 'close-sheet', 'settings', 'new-routine', 'edit-routine', 'new-habit', 'edit-habit']);
+const NO_RENDER = new Set(['new-event', 'edit-event', 'lane-add', 'set-num', 'reset-all', 'add-step-row', 'del-step-row', 'close-sheet', 'settings', 'new-routine', 'edit-routine', 'new-habit', 'edit-habit']);
 
 document.addEventListener('click', e => {
   if (e.target.id === 'sheet') { closeSheet(); return; }
@@ -720,6 +936,19 @@ const FORMS = {
     if (h) Object.assign(h, data); else state.habits.push({ id: uid(), log: {}, ...data });
     closeSheet();
   },
+  event: f => {
+    const title = f.etitle.value.trim();
+    if (!title) return;
+    const data = {
+      emoji: f.emoji.value.trim() || '📌', title, date: f.date.value || planDate, start: f.start.value || '09:00',
+      dur: Math.min(720, Math.max(5, Math.round(+f.dur.value) || 30)),
+      prep: Math.min(240, Math.max(0, Math.round(+f.prep.value) || 0)),
+    };
+    const ev = state.events.find(x => x.id === f.dataset.id);
+    if (ev) { Object.assign(ev, data); delete ev.sample; } else state.events.push({ id: uid(), ...data });
+    planDate = data.date;
+    closeSheet();
+  },
   settings: f => {
     state.settings = { ...state.settings, wake: +f.wake.value, sleep: +f.sleep.value, sound: f.sound.checked, reduceMotion: f.reduceMotion.checked };
     closeSheet();
@@ -751,6 +980,7 @@ setInterval(() => {
     render();
     return;
   }
+  checkAlerts();
   const min = new Date().getMinutes();
   if (min !== lastMinute) {
     lastMinute = min;

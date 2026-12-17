@@ -1,6 +1,6 @@
 # Routines TDAH
 
-Application web mobile pensée pour les adultes TDAH : **Aujourd’hui**, **Minuteur visuel**, **Routines pas à pas**, **Habitudes**.
+Application web mobile pensée pour les adultes TDAH : **Accueil**, **Planning du jour**, **Minuteur visuel**, **Routines pas à pas**, **Habitudes**.
 
 Les principes de design sont détaillés dans [`docs/01-tdah-fondations-design.md`](docs/01-tdah-fondations-design.md).
 
@@ -18,7 +18,8 @@ Puis ouvrir http://localhost:8000 (sur téléphone : l’adresse IP de l’ordin
 
 | Onglet | Fonctions | Besoin TDAH visé |
 |---|---|---|
-| Aujourd’hui | Heure + barre de la journée, énergie du jour, 3 priorités max, habitudes du jour, lancement rapide des routines, « Plus tard » (vide-cerveau) | Cécité temporelle, mémoire de travail, priorisation |
+| Accueil | Heure + barre de la journée, prochain rendez-vous avec le temps libre avant de partir, énergie du jour, 3 priorités max, habitudes du jour, lancement rapide des routines, « Plus tard » (vide-cerveau) | Cécité temporelle, mémoire de travail, priorisation |
+| Planning | Ligne du temps de la journée, blocs à la taille de leur durée, repère « maintenant », temps de préparation et de trajet, créneaux libres, alertes 10/5/1 min avant le départ (appli ouverte) | Mode attente, retards, sous-estimation des durées |
 | Minuteur | Disque qui se vide, heure de fin, durées rapides, +1/+5 min, fin douce (son + vibration), note des idées parasites | Perception du temps, démarrage, distractions |
 | Routines | Une étape à la fois en plein écran, durée par étape, « Ensuite : … », comparaison prévu / réel sans jugement | Séquençage, transitions |
 | Habitudes | Objectif par semaine (pas de série), version mini pour les jours difficiles, total cumulé | Tout ou rien, sensibilité à l’échec |
