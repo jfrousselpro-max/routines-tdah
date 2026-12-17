@@ -89,8 +89,10 @@ const db = {
 /* Copie en mémoire de toute la base, pour un affichage instantané. */
 const data = { pictos: [], boards: [], sequences: [], buttons: [], sounds: [] };
 const get = (store, id) => data[store].find(x => x.id === id);
+let createdSeq = 0;
 async function put(store, obj) {
   obj.updated = Date.now();
+  if (!obj.created) obj.created = Date.now() + (createdSeq++ % 1000) / 1000; // garde l'ordre de création
   const list = data[store], i = list.findIndex(x => x.id === obj.id);
   if (i < 0) list.push(obj); else list[i] = obj;
   await db.put(store, obj);
@@ -103,8 +105,16 @@ async function del(store, id) {
 const byName = (a, b) => (a.label || a.name || '').localeCompare(b.label || b.name || '', 'fr');
 
 /* ---------- Données de départ ---------- */
+/* Mot cherché dans ARASAAC pour chaque pictogramme de départ (quand il diffère du mot affiché). */
+const ARASAAC_TERMS = {
+  'moi': 'je', 'ami': 'ami', 'aider': 'aider', 'faire pipi': 'toilettes', 'mal': 'douleur', 'encore': 'encore',
+  'doudou': 'peluche', 'tablette': 'tablette', 'stop': 'stop', 'quoi ?': 'quoi', 'où ?': 'où', 'quand ?': 'quand', 'qui ?': 'qui',
+  'prendre la brosse': 'brosse à dents', 'mettre le dentifrice': 'dentifrice', 'brosser les dents': 'se brosser les dents',
+  'cracher et rincer': 'se rincer la bouche', "s'essuyer": 'serviette', "ouvrir l'eau": 'robinet', 'mettre du savon': 'savon',
+  'frotter les mains': 'se laver les mains', 'rincer les mains': 'se rincer les mains', "s'essuyer les mains": "s'essuyer les mains",
+};
 function seedData() {
-  const P = (cat, list) => list.map(([label, emoji, say]) => ({ id: uid(), label, emoji, say: say || '', cat }));
+  const P = (cat, list) => list.map(([label, emoji, say]) => ({ id: uid(), label, emoji, say: say || '', cat, seed: true, aq: ARASAAC_TERMS[label] || label }));
   const pictos = [
     ...P('personnes', [['moi', '🙋', 'je'], ['toi', '👉', 'tu'], ['maman', '👩'], ['papa', '👨'], ['ami', '🧒', 'mon copain']]),
     ...P('actions', [['vouloir', '🤲', 'je veux'], ['manger', '🍽️'], ['boire', '🥤'], ['dormir', '😴'], ['jouer', '🧸'],
@@ -151,7 +161,7 @@ function seedData() {
 }
 
 async function loadAll() {
-  for (const s of STORES) data[s] = await db.all(s);
+  for (const s of STORES) data[s] = (await db.all(s)).sort((a, b) => (a.created || 0) - (b.created || 0));
   if (!data.pictos.length && !data.boards.length && !localStorage.getItem('caa:seeded')) {
     const seed = seedData();
     for (const s of STORES) for (const obj of seed[s]) await put(s, obj);
@@ -202,10 +212,18 @@ async function arasaacSearch(q) {
       if (r.status === 404) return [];
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const list = await r.json();
-      return list.slice(0, 40).map(p => ({ id: p._id, label: (p.keywords && p.keywords[0] && p.keywords[0].keyword) || q }));
+      return list.slice(0, 40).map(p => {
+        const keywords = (p.keywords || []).map(k => k.keyword).filter(Boolean);
+        return { id: p._id, label: keywords[0] || q, keywords };
+      });
     } catch (e) { lastErr = e; }
   }
   throw lastErr;
+}
+/* Meilleur résultat : un mot-clé identique au mot cherché, sinon le premier. */
+function arasaacBest(results, q) {
+  const nq = norm(q);
+  return results.find(r => r.keywords.some(k => norm(k) === nq)) || results[0] || null;
 }
 /* On garde une copie de l'image dans la base pour l'usage hors connexion. */
 async function arasaacFetch(id) {
@@ -217,6 +235,47 @@ async function arasaacFetch(id) {
     return { image: null, imageUrl: arasaacImg(id) };
   }
 }
+
+/* Remplace les émojis par des pictogrammes ARASAAC.
+   all = false : seulement les pictogrammes de départ jamais essayés (au lancement, en arrière-plan).
+   all = true  : tous les pictogrammes qui n'ont qu'un émoji (bouton dans les réglages).
+   L'émoji est gardé : « Revenir aux émojis » peut annuler. */
+async function arasaacConvert(all = false) {
+  if (ui.conv) return;
+  const todo = data.pictos.filter(p => p.emoji && !p.image && !p.imageUrl && (all || (p.seed && !p.arasaacTried)));
+  if (!todo.length) { if (all) toast('Tous les pictogrammes ont déjà une image'); return; }
+  ui.conv = { done: 0, total: todo.length, found: 0 };
+  render();
+  let offline = false, last = 0;
+  const queue = [...todo];
+  const worker = async () => {
+    while (queue.length && !offline) {
+      const p = queue.shift();
+      try {
+        const res = await arasaacSearch(p.aq || p.label);
+        const best = arasaacBest(res, p.aq || p.label);
+        if (best) {
+          const img = await arasaacFetch(best.id);
+          Object.assign(p, img, { arasaacId: best.id, auto: true });
+          ui.conv.found++;
+        }
+        p.arasaacTried = true;
+        await put('pictos', p);
+      } catch (e) { offline = true; }
+      ui.conv.done++;
+      if (Date.now() - last > 400) { last = Date.now(); render(); }
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  const { found, total } = ui.conv;
+  ui.conv = null;
+  render();
+  if (offline && !found) { if (all) toast('ARASAAC ne répond pas : vérifie la connexion Internet'); }
+  else toast(`${found} pictogramme${found > 1 ? 's' : ''} ARASAAC ajouté${found > 1 ? 's' : ''}${found < total && !offline ? ` (${total - found} sans résultat, émoji gardé)` : ''}`);
+}
+const convBanner = () => ui.conv
+  ? `<div class="card" style="margin-bottom:12px;display:flex;gap:12px;align-items:center" role="status">
+      <span aria-hidden="true">⏳</span><span class="grow">Téléchargement des pictogrammes ARASAAC… ${ui.conv.done} / ${ui.conv.total}</span></div>` : '';
 
 /* ---------- Lecture : voix de synthèse et sons enregistrés ---------- */
 let currentAudio = null;
@@ -271,6 +330,7 @@ const playOne = p => { stopAll(); return voicePicto(p); };
    État de l'interface
    ========================================================= */
 const ui = {
+  conv: null,      // conversion ARASAAC en cours : { done, total, found }
   tab: 'parler',
   boardId: null,
   editBoard: false,
@@ -307,7 +367,8 @@ function toast(msg) {
   clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove('show'), 2600);
 }
 
-const currentBoard = () => get('boards', ui.boardId) || data.boards[0] || null;
+const currentBoard = () => get('boards', ui.boardId) || get('boards', settings.lastBoard) || data.boards[0] || null;
+function selectBoard(id) { ui.boardId = id; settings.lastBoard = id; saveSettings(); }
 
 /* =========================================================
    Affichage
@@ -338,7 +399,7 @@ const VIEWS = {
   /* ---------- Parler : tableau + barre de phrase ---------- */
   parler() {
     const board = currentBoard();
-    let html = '';
+    let html = settings.parent ? convBanner() : '';
     if (data.boards.length > 1 || settings.parent) {
       html += `<div class="chips" role="tablist">${data.boards.map(b => `
         <button class="chip" data-action="board" data-id="${b.id}" aria-pressed="${board && b.id === board.id}">${esc(b.name)}</button>`).join('')}
@@ -426,6 +487,7 @@ const VIEWS = {
       <button data-action="lib-tab" data-v="pictos" aria-pressed="${ui.libTab === 'pictos'}">Pictogrammes (${data.pictos.length})</button>
       <button data-action="lib-tab" data-v="sons" aria-pressed="${ui.libTab === 'sons'}">Sons (${data.sounds.length})</button>
     </div>`;
+    html += convBanner();
     if (ui.libTab === 'sons') {
       html += `<div class="row" style="margin-bottom:12px">
         <button class="btn primary" data-action="rec-open">🎙️ Enregistrer</button>
@@ -479,6 +541,15 @@ const VIEWS = {
       ${sw('sentenceBar', 'Barre de phrase', 'Les images touchées s’ajoutent pour former une phrase.')}
       ${sw('labels', 'Mots sous les images')}
       ${sw('autoSpeakSteps', 'Lire chaque étape des séquences')}
+    </div>
+
+    <h2 class="section-title">Pictogrammes ARASAAC</h2>
+    <div class="card">
+      <p class="muted" style="margin-top:0">Cherche sur ARASAAC une image pour chaque pictogramme qui n'a qu'un émoji (Internet nécessaire). Les images sont gardées sur l'appareil. Vérifie ensuite le résultat : touche une image dans la Bibliothèque pour la changer.</p>
+      <div class="row">
+        <button class="btn" data-action="arasaac-all" ${ui.conv ? 'disabled' : ''}>🔎 Remplacer les émojis par ARASAAC</button>
+        ${data.pictos.some(p => p.auto && p.emoji) ? '<button class="btn" data-action="arasaac-undo">Revenir aux émojis</button>' : ''}
+      </div>
     </div>
 
     <h2 class="section-title">Mode enfant</h2>
@@ -801,7 +872,7 @@ async function runButton(b, el) {
   if (a.type === 'sequence') { if (get('sequences', a.sequenceId)) startSequence(a.sequenceId); else toast('Séquence introuvable'); return; }
   if (a.type === 'board') {
     if (!get('boards', a.boardId)) { toast('Tableau introuvable'); return; }
-    ui.boardId = a.boardId; ui.tab = 'parler'; ui.sentence = []; render(); return;
+    selectBoard(a.boardId); ui.tab = 'parler'; ui.sentence = []; render(); return;
   }
   stopAll();
   const token = playToken;
@@ -924,7 +995,7 @@ const A = {
   'layer-close'() { popLayer(); },
 
   /* Parler */
-  board(el) { ui.boardId = el.dataset.id; ui.sentence = []; render(); },
+  board(el) { selectBoard(el.dataset.id); ui.sentence = []; render(); },
   'tap-picto'(el) {
     const p = get('pictos', el.dataset.id); if (!p) return;
     if (settings.sentenceBar) { ui.sentence.push(p.id); render(); const s = $('.sentence-items'); if (s) s.scrollLeft = s.scrollWidth; }
@@ -939,9 +1010,9 @@ const A = {
   'board-settings'() { const b = currentBoard(); if (!b) return; ui.boardDraft = { ...b, cells: [...b.cells], isNew: false }; pushLayer('board-settings'); },
   async 'board-save'() {
     const d = ui.boardDraft;
-    const b = { id: d.id, name: d.name.trim() || 'Mon tableau', cols: Math.max(1, Math.min(8, +d.cols || 4)), cells: d.cells };
+    const b = { id: d.id, created: d.created, name: d.name.trim() || 'Mon tableau', cols: Math.max(1, Math.min(8, +d.cols || 4)), cells: d.cells };
     await put('boards', b);
-    ui.boardId = b.id; if (d.isNew) ui.editBoard = true;
+    selectBoard(b.id); if (d.isNew) ui.editBoard = true;
     popLayer(); render();
   },
   'board-delete'() {
@@ -993,7 +1064,7 @@ const A = {
   async 'seq-save'() {
     const d = ui.seqDraft;
     if (!d.steps.length) { toast('Ajoute au moins une étape'); return; }
-    await put('sequences', { id: d.id, name: d.name.trim() || 'Ma séquence', steps: d.steps });
+    await put('sequences', { id: d.id, created: d.created, name: d.name.trim() || 'Ma séquence', steps: d.steps });
     popLayer(); render(); toast('Séquence enregistrée');
   },
   'seq-delete'() {
@@ -1029,7 +1100,7 @@ const A = {
     const p = d.pictoId && get('pictos', d.pictoId);
     const action = { type: a.type, soundId: a.soundId, text: a.text, sequenceId: a.sequenceId, boardId: a.boardId };
     Object.keys(action).forEach(k => action[k] === undefined && delete action[k]);
-    await put('buttons', { id: d.id, label: d.label.trim() || (p ? p.label : 'Bouton'), emoji: d.emoji || '', pictoId: d.pictoId || '', color: d.color, action });
+    await put('buttons', { id: d.id, created: d.created, label: d.label.trim() || (p ? p.label : 'Bouton'), emoji: d.emoji || '', pictoId: d.pictoId || '', color: d.color, action });
     popLayer(); render(); toast('Bouton enregistré');
   },
   'pad-delete'() {
@@ -1076,7 +1147,7 @@ const A = {
     const label = (d.label || '').trim();
     if (!label) { toast('Écris le mot affiché'); return; }
     if (!d.image && !d.imageUrl && !d.emoji) { toast('Ajoute une image : photo, ARASAAC ou émoji'); return; }
-    const p = { id: d.id, label, say: (d.say || '').trim(), cat: d.cat || 'autre', emoji: d.image || d.imageUrl ? '' : d.emoji,
+    const p = { id: d.id, created: d.created, label, say: (d.say || '').trim(), cat: d.cat || 'autre', emoji: d.emoji || '', seed: !!d.seed, aq: d.aq || '', arasaacTried: true, auto: false,
       image: d.image || null, imageUrl: d.image ? '' : (d.imageUrl || ''), soundId: d.soundId || '', arasaacId: d.arasaacId || null };
     await put('pictos', p);
     const onSaved = d.onSaved;
@@ -1152,6 +1223,13 @@ const A = {
   },
 
   /* Réglages */
+  'arasaac-all'() { arasaacConvert(true); },
+  'arasaac-undo'() {
+    askConfirm('Revenir aux émojis ?', 'Les images ARASAAC ajoutées automatiquement seront remplacées par les émojis de départ. Les photos et les images choisies à la main ne changent pas.', async () => {
+      for (const p of data.pictos) if (p.auto && p.emoji) { Object.assign(p, { image: null, imageUrl: '', arasaacId: null, auto: false }); await put('pictos', p); }
+      render(); toast('Émojis remis');
+    }, { yes: 'Revenir aux émojis' });
+  },
   'voice-test'() { stopAll(); speak('Bonjour ! Je veux jouer au ballon.'); },
   'pin-set'() { ui.pin = { mode: 'set', value: '', first: '' }; pushLayer('pin'); },
   'pin-clear'() { settings.pin = ''; saveSettings(); render(); toast('Code retiré'); },
@@ -1213,6 +1291,7 @@ document.addEventListener('input', e => {
     setPath(el.dataset.bind, el.dataset.num ? +el.value : el.value);
     const live = el.dataset.live;
     if (live === 'cols') $('#cols-val').textContent = el.value;
+    if (live === 'preview') { Object.assign(ui.pictoDraft, { image: null, imageUrl: '', arasaacId: null }); }
     if (live === 'preview') { const pv = $('#layers .layer:last-child .preview'); if (pv) pv.innerHTML = picHTML(ui.pictoDraft); }
     if (live === 'btn' || live === 'btn-emoji') {
       const d = ui.btnDraft, pad = $('#layers .layer:last-child .pad');
@@ -1289,4 +1368,5 @@ if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => { if (u
     return;
   }
   render();
+  if (navigator.onLine !== false) arasaacConvert(false);
 })();
