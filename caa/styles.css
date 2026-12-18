@@ -277,3 +277,7 @@ audio { width: 100%; margin-top: 8px; }
 
 .credits { font-size: 13px; color: var(--ink-3); line-height: 1.5; }
 .credits a { color: inherit; }
+
+/* ---------- Version bêta ---------- */
+.beta-pill { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 99px; background: #fff3c4; color: #7a5a00; border: 1px solid #f0d77a; min-height: 32px; }
+@media (max-width: 480px) { .mode-pill { display: none; } }

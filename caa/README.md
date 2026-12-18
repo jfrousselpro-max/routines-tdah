@@ -2,7 +2,11 @@
 
 Application web pour la **communication alternative et améliorée** : tableaux de pictogrammes, séquences pas à pas et boutons programmables qui jouent des sons. Pensée pour les enfants en situation de handicap et leurs parents, sur tablette ou téléphone.
 
-## Lancer
+## Version bêta en ligne
+
+Mise en ligne avec GitHub Pages, installation sur tablette et retours des testeurs : voir [`BETA.md`](BETA.md).
+
+## Lancer en local
 
 Fichiers statiques, sans installation :
 

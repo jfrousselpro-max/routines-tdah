@@ -242,6 +242,26 @@ async function arasaacFetch(id) {
   }
 }
 
+/* Texte du retour : le message et le contexte utile pour reproduire un problème. */
+function feedbackText(f) {
+  const ua = navigator.userAgent;
+  const device = /iPad|Macintosh.*Mobile|Macintosh.*Touch/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'iPad'
+    : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? (/Mobile/.test(ua) ? 'Téléphone Android' : 'Tablette Android')
+    : /Windows/.test(ua) ? 'Ordinateur Windows' : /Macintosh/.test(ua) ? 'Mac' : 'Autre appareil';
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'autre navigateur';
+  return [
+    `Type : ${f.type ? FB_TYPES[f.type].replace(/^\S+ /, '') : 'non précisé'}`,
+    `Personne : ${f.role ? FB_ROLES[f.role] : 'non précisé'}`,
+    `Écran : ${f.screen}`,
+    '',
+    f.text.trim(),
+    '',
+    '—',
+    `Mes pictos ${APP_VERSION} · ${device}, ${browser} · écran ${window.innerWidth}×${window.innerHeight}`,
+    `${data.boards.length} tableaux, ${data.sequences.length} séquences, ${data.buttons.length} boutons, ${data.pictos.length} pictogrammes, ${data.sounds.length} sons`,
+  ].join('\n');
+}
+
 /* Remplace les émojis par des pictogrammes ARASAAC.
    all = false : seulement les pictogrammes de départ jamais essayés (au lancement, en arrière-plan).
    all = true  : tous les pictogrammes qui n'ont qu'un émoji (bouton dans les réglages).
@@ -338,6 +358,7 @@ const playOne = p => { stopAll(); return voicePicto(p); };
    État de l'interface
    ========================================================= */
 const ui = {
+  fb: null,        // brouillon du formulaire « Donner mon avis »
   conv: null,      // conversion ARASAAC en cours : { done, total, found }
   tab: 'parler',
   boardId: null,
@@ -360,6 +381,19 @@ const ui = {
   confirm: null,
   run: null,
 };
+
+/* ---------- Version bêta et retours des testeurs ---------- */
+const APP_VERSION = '0.3 bêta';
+/* Adresse e-mail qui reçoit les retours (laisser vide : on partage ou on copie le message). */
+const FEEDBACK_EMAIL = '';
+/* Nouveautés, la plus récente en premier. Ajouter une ligne à chaque mise en ligne. */
+const CHANGELOG = [
+  { v: '0.3 bêta', date: '18/12/2026', items: ['Mention « bêta » et formulaire « Donner mon avis »', 'Liste des nouveautés'] },
+  { v: '0.2 bêta', date: '17/12/2026', items: ['Pictogrammes ARASAAC pour les tableaux de départ', 'Le dernier tableau utilisé est rouvert', 'Les mots ne sont plus coupés sous les images'] },
+  { v: '0.1 bêta', date: '17/12/2026', items: ['Tableaux, barre de phrase, séquences, boutons programmables, sons enregistrés, mode enfant, sauvegarde'] },
+];
+const FB_TYPES = { bug: '🐞 Un problème', idee: '💡 Une idée', bravo: '👍 Ce qui marche bien' };
+const FB_ROLES = { parent: 'Parent', pro: 'Professionnel', autre: 'Autre' };
 
 const TABS = [
   { id: 'parler', label: 'Parler', icon: '💬' },
@@ -400,7 +434,8 @@ function renderTop() {
     ? `<span class="mode-pill">Mode parent</span>
        <button class="lock-btn" data-action="lock" title="Passer en mode enfant : rien ne peut être modifié">🔒 Mode enfant</button>`
     : `<button class="lock-btn" data-hold="unlock" aria-label="Mode parent : maintenir appuyé 2 secondes"><span class="ring"></span>🔓<span class="muted" style="font-size:12px">Maintenir</span></button>`;
-  return `<h1>${title}</h1>${lock}`;
+  const beta = settings.parent ? `<button class="beta-pill" data-action="about" title="Nouveautés et avis">Bêta ${APP_VERSION.split(' ')[0]}</button>` : '';
+  return `<h1>${title}</h1>${beta}${lock}`;
 }
 
 const VIEWS = {
@@ -576,6 +611,15 @@ const VIEWS = {
         <button class="btn" data-action="export">⬇️ Exporter</button>
         <label class="btn">⬆️ Importer<input type="file" accept="application/json,.json" data-file="backup-import" hidden></label>
         <button class="btn danger" data-action="reset">Tout effacer</button>
+      </div>
+    </div>
+
+    <h2 class="section-title">Version bêta</h2>
+    <div class="card">
+      <p class="muted" style="margin-top:0">Version ${esc(APP_VERSION)}. L'application est en test : vos retours servent à l'améliorer.</p>
+      <div class="row">
+        <button class="btn primary" data-action="feedback">💬 Donner mon avis</button>
+        <button class="btn" data-action="about">📰 Nouveautés</button>
       </div>
     </div>
 
@@ -805,6 +849,35 @@ const LAYERS = {
     ${pn.error ? `<p style="text-align:center;color:var(--danger);margin-top:0">${esc(pn.error)}</p>` : ''}
     <div class="pin-pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-action="pin-key" data-v="${n}">${n}</button>`).join('')}
       <span></span><button data-action="pin-key" data-v="0">0</button><button data-action="pin-key" data-v="back" aria-label="Effacer">⌫</button></div>`;
+  },
+
+  /* ---------- Nouveautés ---------- */
+  about() {
+    return `${head(`Mes pictos · ${esc(APP_VERSION)}`)}
+    <p class="muted" style="margin-top:0">Version de test. Les données restent sur cet appareil ; pensez à exporter une sauvegarde de temps en temps (Réglages).</p>
+    ${CHANGELOG.map(c => `<div class="card" style="margin-bottom:10px"><b>${esc(c.v)}</b> <span class="muted">· ${esc(c.date)}</span>
+      <ul style="margin:6px 0 0;padding-left:20px">${c.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul></div>`).join('')}
+    <div class="sheet-foot"><button class="btn primary" data-action="feedback">💬 Donner mon avis</button></div>`;
+  },
+
+  /* ---------- Donner mon avis ---------- */
+  feedback() {
+    const f = ui.fb;
+    const tabs = TABS.map(t => `<option value="${t.label}" ${f.screen === t.label ? 'selected' : ''}>${t.label}</option>`).join('');
+    return `${head('Donner mon avis')}
+    <div class="field"><span>Vous êtes</span><div class="chips" style="flex-wrap:wrap">${Object.entries(FB_ROLES).map(([k, l]) => `
+      <button class="chip" data-action="fb-set" data-k="role" data-v="${k}" aria-pressed="${f.role === k}">${l}</button>`).join('')}</div></div>
+    <div class="field"><span>Vous voulez partager</span><div class="chips" style="flex-wrap:wrap">${Object.entries(FB_TYPES).map(([k, l]) => `
+      <button class="chip" data-action="fb-set" data-k="type" data-v="${k}" aria-pressed="${f.type === k}">${l}</button>`).join('')}</div></div>
+    <label class="field"><span>Écran concerné</span><select class="input" data-bind="fb.screen"><option value="Général">Général</option>${tabs}</select></label>
+    <label class="field"><span>Votre message</span>
+      <textarea class="input" data-bind="fb.text" style="min-height:130px" placeholder="Ce que vous avez fait, ce qui s'est passé, ce que vous auriez aimé…" autofocus>${esc(f.text)}</textarea>
+      <span class="muted">Merci de ne pas écrire le nom de l'enfant ni d'information de santé.</span></label>
+    <div class="sheet-foot" style="flex-wrap:wrap">
+      ${FEEDBACK_EMAIL ? '<button class="btn primary" data-action="fb-send" data-v="mail">✉️ Envoyer par e-mail</button>' : ''}
+      ${navigator.share ? `<button class="btn ${FEEDBACK_EMAIL ? '' : 'primary'}" data-action="fb-send" data-v="share">📤 Partager</button>` : ''}
+      <button class="btn ${FEEDBACK_EMAIL || navigator.share ? '' : 'primary'}" data-action="fb-send" data-v="copy">📋 Copier</button>
+    </div>`;
   },
 
   /* ---------- Confirmation ---------- */
@@ -1237,6 +1310,29 @@ const A = {
       for (const p of data.pictos) if (p.auto && p.emoji) { Object.assign(p, { image: null, imageUrl: '', arasaacId: null, auto: false }); await put('pictos', p); }
       render(); toast('Émojis remis');
     }, { yes: 'Revenir aux émojis' });
+  },
+  about() { pushLayer('about'); },
+  feedback() {
+    const t = TABS.find(x => x.id === ui.tab);
+    ui.fb = ui.fb || { role: '', type: '', text: '' };
+    ui.fb.screen = t ? t.label : 'Général';
+    closeLayer('about'); pushLayer('feedback');
+  },
+  'fb-set'(el) { ui.fb[el.dataset.k] = el.dataset.v; refreshTopLayer(); },
+  async 'fb-send'(el) {
+    const f = ui.fb;
+    if (!f.text.trim()) { toast('Écrivez votre message'); return; }
+    const body = feedbackText(f);
+    const subject = `Mes pictos ${APP_VERSION} · ${f.type ? FB_TYPES[f.type].replace(/^\S+ /, '') : 'Avis'}`;
+    const how = el.dataset.v;
+    if (how === 'mail') { location.href = `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`; }
+    else if (how === 'share') { try { await navigator.share({ title: subject, text: body }); } catch (e) { return; } }
+    else {
+      try { await navigator.clipboard.writeText(body); toast('Message copié : collez-le dans un e-mail ou un SMS'); }
+      catch (e) { prompt('Copiez ce message :', body); }
+      return;
+    }
+    ui.fb = null; closeLayer('feedback'); toast('Merci pour votre retour !');
   },
   'voice-test'() { stopAll(); speak('Bonjour ! Je veux jouer au ballon.'); },
   'pin-set'() { ui.pin = { mode: 'set', value: '', first: '' }; pushLayer('pin'); },
